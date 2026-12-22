@@ -86,10 +86,17 @@ app.use('/api/auth', authRoutes);
 // Monta las rutas de la API en el path '/api'
 app.use('/api', routes);
 
-// Ruta de prueba para confirmar que el servidor funciona
-app.get('/', (req, res) => {
-  res.send('API de Finanzas en funcionamiento');
-});
+const frontendDir = path.join(__dirname, '..', 'Frontend-Finanzas');
+if (fs.existsSync(frontendDir)) {
+  app.use(express.static(frontendDir));
+  app.get('/', (req, res) => {
+    res.sendFile(path.join(frontendDir, 'index.html'));
+  });
+} else {
+  app.get('/', (req, res) => {
+    res.send('API de Finanzas en funcionamiento');
+  });
+}
 
 // **Middleware de manejo de errores global**
 app.use((err, req, res, next) => {
@@ -132,3 +139,103 @@ if (process.env.ENABLE_ALERT_CRON !== 'false') {
     }
   });
 }
+
+if (process.env.ENABLE_ALERT_CRON !== 'false') {
+  cron.schedule('0 7 * * 1', async () => {
+    console.log('📊 Cron lunes 7:00 (Bogotá): generando informes semanales...');
+    try {
+      const result = await routes.generateFinancialReports();
+      console.log(`   → Informes nuevos: ${result.generated} en ${result.users} usuarios`);
+    } catch (err) {
+      console.error('Error generando informes semanales:', err.message);
+    }
+  }, { timezone: 'America/Bogota' });
+
+  cron.schedule('15 7 1 * *', async () => {
+    console.log('📊 Cron día 1 7:15 (Bogotá): generando informes mensuales...');
+    try {
+      const result = await routes.generateFinancialReports();
+      console.log(`   → Informes nuevos: ${result.generated} en ${result.users} usuarios`);
+    } catch (err) {
+      console.error('Error generando informes mensuales:', err.message);
+    }
+  }, { timezone: 'America/Bogota' });
+}
+app.get('/api/user-settings', async (req, res) => {
+  const { user_id } = req.query;
+  if (!user_id) return res.status(400).json({ error: 'user_id requerido' });
+  try {
+    const { rows } = await pool.query('SELECT * FROM user_settings WHERE user_id = $1', [user_id]);
+    if (rows.length === 0) {
+      const def = await pool.query(
+        'INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id RETURNING *',
+        [user_id]
+      );
+      return res.json({ data: def.rows[0] });
+    }
+    res.json({ data: rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/user-settings', async (req, res) => {
+  const { user_id, dark_mode, cycle_start_day, default_filters, prefs_general, table_columns } = req.body;
+  if (!user_id) return res.status(400).json({ error: 'user_id requerido' });
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO user_settings (user_id, dark_mode, cycle_start_day, default_filters, prefs_general, table_columns, updated_at)
+       VALUES ($1, $2, $3, COALESCE($4, '{}'::jsonb), COALESCE($5, '{}'::jsonb), COALESCE($6, '{}'::jsonb), NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         dark_mode = COALESCE(EXCLUDED.dark_mode, user_settings.dark_mode),
+         cycle_start_day = COALESCE(EXCLUDED.cycle_start_day, user_settings.cycle_start_day),
+         default_filters = COALESCE(EXCLUDED.default_filters, user_settings.default_filters),
+         prefs_general = COALESCE(EXCLUDED.prefs_general, user_settings.prefs_general),
+         table_columns = COALESCE(EXCLUDED.table_columns, user_settings.table_columns),
+         updated_at = NOW()
+       RETURNING *`,
+      [user_id, dark_mode, cycle_start_day, default_filters, prefs_general, table_columns]
+    );
+    res.json({ data: rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/dashboard-layout', async (req, res) => {
+  const { user_id } = req.query;
+  if (!user_id) return res.status(400).json({ error: 'user_id requerido' });
+  try {
+    const { rows } = await pool.query('SELECT * FROM dashboard_layout WHERE user_id = $1', [user_id]);
+    if (rows.length === 0) {
+      const def = await pool.query(
+        'INSERT INTO dashboard_layout (user_id) VALUES ($1) ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id RETURNING *',
+        [user_id]
+      );
+      return res.json({ data: def.rows[0] });
+    }
+    res.json({ data: rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/dashboard-layout', async (req, res) => {
+  const { user_id, widgets, layout_prefs } = req.body;
+  if (!user_id) return res.status(400).json({ error: 'user_id requerido' });
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO dashboard_layout (user_id, widgets, layout_prefs, updated_at)
+       VALUES ($1, COALESCE($2, '[]'::jsonb), COALESCE($3, '{}'::jsonb), NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         widgets = COALESCE(EXCLUDED.widgets, dashboard_layout.widgets),
+         layout_prefs = COALESCE(EXCLUDED.layout_prefs, dashboard_layout.layout_prefs),
+         updated_at = NOW()
+       RETURNING *`,
+      [user_id, widgets ? JSON.stringify(widgets) : null, layout_prefs ? JSON.stringify(layout_prefs) : null]
+    );
+    res.json({ data: rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});

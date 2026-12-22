@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Finance Dashboard Backend with Node.js, Express, and PostgreSQL",
   "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node server.js",
     "migrate": "node createTable.js"
